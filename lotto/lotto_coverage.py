@@ -1,7 +1,8 @@
 """서로 다른 6/45 조합 묶음에서 한 장 이상 본번호 k개를 맞힐 정확한 확률."""
-from functools import lru_cache
+from functools import lru_cache, reduce
 from itertools import combinations
 from math import comb
+from operator import or_
 
 import numpy as np
 
@@ -19,13 +20,7 @@ def _subset_masks(size, count):
                        dtype=np.uint32, count=comb(size, count))
 
 
-def coverage(tickets):
-    """공정 추첨에서 1~10장의 3·4·5·6개 이상 적중 결과 수와 확률을 반환한다.
-
-    1~22와 23~45에서 각각 k개와 6-k개를 뽑는 일곱 경우가 전체 추첨을
-    정확히 한 번씩 센다. 같은 추첨에서 여러 장이 적중해도 최고 적중수만 센다.
-    random_probabilities는 같은 장수의 서로 다른 균등 무작위 조합에 대한 평균이다.
-    """
+def _ticket_masks(tickets):
     masks = []
     for ticket in tickets:
         if isinstance(ticket, (str, bytes)):
@@ -36,16 +31,33 @@ def coverage(tickets):
         masks.append(sum(1 << (n - 1) for n in numbers))
     if not 1 <= len(masks) <= 10 or len(set(masks)) != len(masks):
         raise ValueError("coverage requires 1 to 10 distinct tickets")
+    return masks
 
-    exact = np.zeros(7, dtype=np.int64)
+
+def _draw_halves():
     for lower_count in range(7):
-        lower = _subset_masks(22, lower_count)
-        upper = _subset_masks(23, 6 - lower_count)
+        yield _subset_masks(22, lower_count), _subset_masks(23, 6 - lower_count)
+
+
+def _main_hits(lower, upper, mask):
+    low_hits = np.bitwise_count(lower & (mask & ((1 << 22) - 1)))
+    high_hits = np.bitwise_count(upper & (mask >> 22))
+    return low_hits[:, None] + high_hits
+
+
+def coverage(tickets):
+    """공정 추첨에서 1~10장의 3·4·5·6개 이상 적중 결과 수와 확률을 반환한다.
+
+    1~22와 23~45에서 각각 k개와 6-k개를 뽑는 일곱 경우가 전체 추첨을
+    정확히 한 번씩 센다. 같은 추첨에서 여러 장이 적중해도 최고 적중수만 센다.
+    random_probabilities는 같은 장수의 서로 다른 균등 무작위 조합에 대한 평균이다.
+    """
+    masks = _ticket_masks(tickets)
+    exact = np.zeros(7, dtype=np.int64)
+    for lower, upper in _draw_halves():
         best = np.zeros((len(lower), len(upper)), dtype=np.uint8)
         for mask in masks:
-            low_hits = np.bitwise_count(lower & (mask & ((1 << 22) - 1)))
-            high_hits = np.bitwise_count(upper & (mask >> 22))
-            np.maximum(best, low_hits[:, None] + high_hits, out=best)
+            np.maximum(best, _main_hits(lower, upper, mask), out=best)
         exact += np.bincount(best.ravel(), minlength=7)
 
     hit_counts = {str(k): int(exact[k:].sum()) for k in range(3, 7)}
@@ -59,3 +71,50 @@ def coverage(tickets):
     return {"set_count": len(masks), "total_outcomes": TOTAL_OUTCOMES, "hit_counts": hit_counts,
             "hit_probabilities": {k: count / TOTAL_OUTCOMES for k, count in hit_counts.items()},
             "random_probabilities": random_probabilities}
+
+
+def balance_five_game_slips(tickets):
+    """10게임을 두 용지에 나누는 126가지 방법의 용지별 5등 이상 확률을 비교한다."""
+    masks = _ticket_masks(tickets)
+    if len(masks) != 10:
+        raise ValueError("two five-game slips require ten games")
+
+    # 추첨마다 본번호가 3개 이상 일치하는 게임들을 10비트로 표시한다.
+    # 한 번 센 뒤 각 용지와 적중 게임이 겹치는 결과 수를 바로 구할 수 있다.
+    patterns = np.arange(1 << 10, dtype=np.uint16)
+    frequencies = np.zeros(len(patterns), dtype=np.int64)
+    for lower, upper in _draw_halves():
+        winners = np.zeros((len(lower), len(upper)), dtype=np.uint16)
+        for index, mask in enumerate(masks):
+            np.bitwise_or(winners, 1 << index, out=winners, where=_main_hits(lower, upper, mask) >= 3)
+        frequencies += np.bincount(winners.ravel(), minlength=len(patterns))
+
+    all_games = (1 << 10) - 1
+
+    def winning_counts(first):
+        first_mask = sum(1 << i for i in first)
+        return (int(frequencies[(patterns & first_mask) != 0].sum()),
+                int(frequencies[(patterns & (all_games ^ first_mask)) != 0].sum()))
+
+    original = tuple(range(5))
+    first = original
+    original_counts = best_counts = winning_counts(original)
+    for four in combinations(range(1, 10), 4):
+        # 1번 게임이 들어 있는 쪽을 첫 용지로 고정해 동일한 분할을 두 번 세지 않는다.
+        candidate = (0, *four)
+        counts = winning_counts(candidate)
+        if (min(counts), sum(counts)) > (min(best_counts), sum(best_counts)):
+            first, best_counts = candidate, counts
+    order = [*first, *(i for i in range(10) if i not in first)]
+    return order, {
+        "objective": "용지별로 한 게임 이상 본번호 3개 이상 적중할 경우의 수 중 작은 값을 최대화한다. 동률이면 두 용지의 경우의 수 합을 비교한다.",
+        "partitions_checked": comb(9, 4),
+        "total_outcomes": TOTAL_OUTCOMES,
+        "original_prize_draws_per_slip": list(original_counts),
+        "prize_draws_per_slip": list(best_counts),
+        "source_game_order": [i + 1 for i in order],
+        "distinct_numbers_per_slip": [
+            reduce(or_, (masks[i] for i in group)).bit_count()
+            for group in (order[:5], order[5:])
+        ],
+    }

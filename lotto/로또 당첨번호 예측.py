@@ -12,6 +12,7 @@ import os
 
 import json
 
+from audit_predictions import summarize_five_game_slips
 from lotto_validation import strict_int, validate_draw, validate_history, final_review, print_review
 from lotto_storage import (PREDICTION_COLUMNS, csv_sha256, load_history, load_predictions,
                            prediction_evaluation, prize_name as _lotto_prize_name,
@@ -1672,10 +1673,8 @@ def _print_new_evaluation_summary(
             prize_names,
             key=lambda prize: prize_priority[prize]
         )
-        actual_numbers = ",".join(
-            str(int(result.iloc[0][f"실제번호{index}"]))
-            for index in range(1, 7)
-        )
+        actual = [int(result.iloc[0][f"실제번호{i}"]) for i in range(1, 7)]
+        actual_numbers = ",".join(str(n) for n in actual)
         actual_row = history_df[
             history_df["회차"] == target_draw
         ]
@@ -1691,10 +1690,16 @@ def _print_new_evaluation_summary(
         print("=" * 70)
         print(f"실제 당첨번호 : {actual_numbers} + {actual_bonus}")
         print(f"예측 세트 중 최고 본번호 적중수 : {int(hit_counts.max())}개")
-        combination = combination_hit_diagnostics(
-            result[NUMBER_COLUMNS].to_numpy(),
-            [int(result.iloc[0][f"실제번호{i}"]) for i in range(1, 7)],
-        )
+        tickets = result[NUMBER_COLUMNS].to_numpy()
+        combination = combination_hit_diagnostics(tickets, actual)
+        slips = summarize_five_game_slips(result["세트"].tolist(), tickets, actual,
+                                          result.to_dict("records"))
+        for slip in slips:
+            games = ", ".join(f"{game['set_id']}번 {game['main_hits']}개" for game in slip["games"])
+            matched = ", ".join(str(n) for n in slip["unique_main_numbers"]) or "없음"
+            print(f"{slip['slip']}장 게임별 본번호 적중 {games}")
+            print(f"  적중 합계 {slip['sum_main_hits']}개, 서로 다른 본번호 "
+                  f"{slip['unique_main_hits']}개 ({matched}), 보너스 일치 {slip['bonus_hit_games']}게임")
         print(f"전체 세트에 포함된 본번호 : {combination['union_main_hits']}개, "
               f"한 세트와의 적중 차이 : {combination['fragmentation_gap']}개")
         if combination["all_six_scattered"]:

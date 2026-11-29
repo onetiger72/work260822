@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from lotto import generate_prediction_sets as generate_cluster
-from lotto_coverage import TOTAL_OUTCOMES, coverage
+from lotto_coverage import TOTAL_OUTCOMES, balance_five_game_slips, coverage
 from lotto_portfolio import NUMBER_COLUMNS, VERSION, portfolio_diagnostics
 
 
@@ -61,6 +61,21 @@ def _shared_pair_portfolio(weekly):
     return batch
 
 
+def _arrange_slips(batch, comparison):
+    order, slip_review = balance_five_game_slips(comparison["tickets"])
+    arranged = batch.iloc[order].reset_index(drop=True)
+    arranged["세트"] = range(1, 11)
+    combination = batch.attrs.get("combination_selection")
+    if combination is not None:
+        masses = combination["per_ticket_model_mass"]
+        combination = {**combination, "per_ticket_model_mass": [masses[i] for i in order]}
+        arranged.attrs["combination_selection"] = combination
+        arranged.attrs["weekly_review"] = {**batch.attrs["weekly_review"], "combination_selection": combination}
+    comparison["tickets"] = arranged[NUMBER_COLUMNS].to_numpy().tolist()
+    comparison["five_game_slips"] = slip_review
+    return arranged
+
+
 def select_weekly_portfolio(history, generate_screened, set_count=10):
     target = int(history["회차"].max()) + 1
     screened = generate_screened(history, target_draw=target, set_count=set_count)
@@ -73,7 +88,7 @@ def select_weekly_portfolio(history, generate_screened, set_count=10):
     comparisons = {name: describe_batch(batch, set_count) for name, batch in batches.items()}
     if "shared_pairs" in comparisons:
         comparisons["shared_pairs"]["construction"] = (
-            "앞 6장의 각 쌍에 한 번호씩 공유하고 남은 30개 번호를 한 번씩 배치한다."
+            "6게임의 각 쌍에 한 번호씩 공유하고 남은 30개 번호를 한 번씩 배치한다."
         )
 
     def priority(name):
@@ -81,6 +96,9 @@ def select_weekly_portfolio(history, generate_screened, set_count=10):
         return counts["3"], counts["4"], name == "screened"
 
     selected = max(batches, key=priority)
+    winner = batches[selected]
+    if set_count == 10:
+        winner = _arrange_slips(winner, comparisons[selected])
     evidence = {
         "objective": "같은 장수에서 한 장 이상 본번호 3개 적중 이상. 동률이면 4개 이상, 다음은 screened.",
         "assumption": "모든 6/45 당첨 조합은 같은 확률이며 서로 다른 10장의 1등 확률은 같다.",
@@ -96,4 +114,4 @@ def select_weekly_portfolio(history, generate_screened, set_count=10):
         "mean_brier_losses": weekly["mean_brier_losses"],
         "source_sha256": generator_source_hashes(),
     }
-    return batches[selected], evidence
+    return winner, evidence

@@ -19,6 +19,31 @@ from lotto_storage import load_history, load_predictions, prediction_evaluation,
 from lotto_weekly import PredictionWindowError, latest_completed_draw, verify_prediction_window
 
 
+def summarize_five_game_slips(set_ids, tickets, actual_numbers, evaluations):
+    """세트 1~5, 6~10, …를 각각 한 장으로 본다. 누락된 게임을 당겨 채우지 않는다."""
+    games_by_slip = {}
+    actual = set(actual_numbers)
+    for set_id, ticket, evaluation in zip(set_ids, tickets, evaluations):
+        slip = (set_id - 1) // 5 + 1
+        games_by_slip.setdefault(slip, []).append({
+            "set_id": set_id,
+            "matched_main_numbers": sorted(int(n) for n in actual.intersection(ticket)),
+            "main_hits": evaluation["본번호일치수"],
+            "bonus_hit": evaluation["보너스일치"],
+            "prize": evaluation["당첨등수"],
+        })
+    slips = []
+    for slip, games in games_by_slip.items():
+        matched = sorted({n for game in games for n in game["matched_main_numbers"]})
+        slips.append({
+            "slip": slip, "games": games,
+            "sum_main_hits": sum(game["main_hits"] for game in games),
+            "unique_main_numbers": matched, "unique_main_hits": len(matched),
+            "bonus_hit_games": sum(game["bonus_hit"] for game in games),
+        })
+    return slips
+
+
 def compare_saved_predictions(history, predictions):
     """원래 예측번호로 재채점해 저장 평가값과의 차이를 보고한다. 파일은 수정하지 않는다."""
     actuals = {row["회차"]: row for row in validate_history(history)}
@@ -44,7 +69,9 @@ def compare_saved_predictions(history, predictions):
             bonus = [result["보너스일치"] for result in evaluations]
             record.update(actual=actual, main_hits=hits, bonus_hits=bonus,
                           best_main_hits=max(hits), mean_main_hits=sum(hits) / len(hits),
-                          zero_hit_sets=hits.count(0))
+                          zero_hit_sets=hits.count(0),
+                          five_game_slips=summarize_five_game_slips(
+                              record["set_ids"], tickets, actual_numbers, evaluations))
             record.update(combination_hit_diagnostics(tickets, actual_numbers))
             stale = []
             for (_, row), evaluation in zip(group.iterrows(), evaluations):

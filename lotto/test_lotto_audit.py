@@ -1,7 +1,9 @@
 import tempfile
 import unittest
 import runpy
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -37,6 +39,42 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(report["main_hits"], [5])
         self.assertEqual(report["bonus_hits"], [1])
         self.assertEqual(report["stored_evaluation_mismatches"][0]["correct"], 5)
+
+    def test_five_game_slips_count_repeated_main_hits_and_preserve_missing_set_ids(self):
+        history = dated_history(1)
+        main = sorted(int(history.at[0, f"번호{i}"]) for i in range(1, 7))
+        bonus = int(history.at[0, "보너스"])
+        others = [n for n in range(1, 46) if n not in main and n != bonus]
+        tickets = {
+            6: main[:5] + [bonus],
+            5: [main[1], bonus] + others[:4],
+            2: [main[0], main[1], main[2]] + others[:3],
+            1: [main[0]] + others[:5],
+        }
+        predictions = pd.DataFrame([
+            {"예측회차": 1, "세트": set_id, **{f"번호{i}": n for i, n in enumerate(ticket, 1)}}
+            for set_id, ticket in tickets.items()
+        ])
+        first, second = compare_saved_predictions(history, predictions)[0]["five_game_slips"]
+        self.assertEqual([first["slip"], second["slip"]], [1, 2])
+        self.assertEqual([g["set_id"] for g in first["games"]], [1, 2, 5])
+        self.assertEqual([g["main_hits"] for g in first["games"]], [1, 3, 1])
+        self.assertEqual(first["sum_main_hits"], 5)
+        self.assertEqual(first["unique_main_numbers"], main[:3])
+        self.assertEqual(first["unique_main_hits"], 3)
+        self.assertEqual(first["bonus_hit_games"], 1)
+        self.assertEqual([g["prize"] for g in first["games"]], ["낙첨", "5등", "낙첨"])
+        self.assertEqual(second["games"], [{"set_id": 6, "matched_main_numbers": main[:5],
+                                            "main_hits": 5, "bonus_hit": 1, "prize": "2등"}])
+        from benchmark_audit import load_module
+        app = load_module("slip_summary_test", Path(__file__).resolve().parent / "로또 당첨번호 예측.py")
+        evaluated, draws = app.evaluate_prediction_history(predictions, history)
+        output = StringIO()
+        with redirect_stdout(output):
+            app._print_new_evaluation_summary(evaluated, draws, history)
+        self.assertIn("1장 게임별 본번호 적중 1번 1개, 2번 3개, 5번 1개", output.getvalue())
+        self.assertIn("적중 합계 5개, 서로 다른 본번호 3개", output.getvalue())
+        self.assertIn("2장 게임별 본번호 적중 6번 5개", output.getvalue())
 
     def test_audit_checks_filled_actual_numbers_bonus_prize_and_status(self):
         history = dated_history(1)

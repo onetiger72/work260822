@@ -71,6 +71,18 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(set().union(*tickets), set(range(1, 46)))
             self.assertEqual(candidate["coverage"]["hit_counts"],
                              {"3": 1_875_065, "4": 113_500, "5": 2_350, "6": 10})
+            slips = candidate["five_game_slips"]
+            self.assertEqual(slips["partitions_checked"], 126)
+            self.assertEqual(sorted(slips["source_game_order"]), list(range(1, 11)))
+            self.assertEqual(slips["distinct_numbers_per_slip"], [27, 27])
+            self.assertLess(min(slips["original_prize_draws_per_slip"]), min(slips["prize_draws_per_slip"]))
+            if not batches:
+                exact = [coverage(group)["hit_counts"]["3"] for group in (tickets[:5], tickets[5:])]
+                self.assertEqual(slips["prize_draws_per_slip"], exact)
+                self.assertEqual(exact[0], exact[1])
+                original = [row for _, row in sorted(zip(slips["source_game_order"], tickets))]
+                self.assertEqual(slips["original_prize_draws_per_slip"],
+                                 [coverage(group)["hit_counts"]["3"] for group in (original[:5], original[5:])])
             self.assertEqual(selected.attrs["weekly_review"]["selection_policy"], "shared_pairs_uniform")
             batches.append(tickets)
         self.assertEqual(batches[0], batches[1])
