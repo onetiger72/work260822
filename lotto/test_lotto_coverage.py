@@ -88,19 +88,36 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(batches[0], batches[1])
         self.assertNotEqual(batches[0], batches[2])
 
-    def test_shared_pairs_is_only_compared_for_ten_uniform_tickets(self):
+    def test_shared_pairs_requires_ten_tickets(self):
         history = make_history(1)
         generate = partial(portfolio.generate_prediction_sets, calculate_scores=lambda _: {})
         _, evidence = select_weekly_portfolio(history, generate, set_count=5)
         self.assertNotIn("shared_pairs", evidence["compared"])
 
+    def test_nonuniform_model_is_compared_with_the_uniform_ten_game_baseline(self):
+        history = make_history(1)
+        generate = partial(portfolio.generate_prediction_sets, calculate_scores=lambda _: {})
         _, report = portfolio.review_probabilities(history, lambda _: {})
         report["selected_strength"] = 1.0
+        report["effective_methods"] = ["signal"]
         probabilities = np.linspace(0.08, 2 * (6 / 45) - 0.08, 45)
         with patch.object(portfolio, "review_probabilities", return_value=(probabilities, report)):
-            _, evidence = select_weekly_portfolio(history, generate, set_count=10)
+            selected, evidence = select_weekly_portfolio(history, generate, set_count=10)
         self.assertEqual(evidence["screened_policy"], "top_distinct_whole_tickets")
-        self.assertNotIn("shared_pairs", evidence["compared"])
+        self.assertEqual(evidence["screened_selected_strength"], 1.0)
+        self.assertEqual(evidence["screened_effective_methods"], ["signal"])
+        self.assertEqual(evidence["screened_inclusion_estimates"], probabilities.tolist())
+        self.assertEqual(evidence["selected"], "shared_pairs")
+        compared = evidence["compared"]
+        self.assertEqual(compared["shared_pairs"]["coverage"]["hit_counts"]["3"], 1_875_065)
+        self.assertLess(compared["screened"]["coverage"]["hit_counts"]["3"], 1_875_065)
+        self.assertEqual(evidence["selected_strength"], 0.0)
+        self.assertEqual(evidence["effective_methods"], [])
+        review = selected.attrs["weekly_review"]
+        self.assertEqual(review["version"], "shared_pairs_uniform")
+        self.assertEqual(review["selected_strength"], 0.0)
+        self.assertEqual(review["effective_methods"], [])
+        self.assertEqual(review["inclusion_estimates"], [6 / 45] * 45)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """서로 다른 6/45 조합 묶음에서 한 장 이상 본번호 k개를 맞힐 정확한 확률."""
 from functools import lru_cache, reduce
-from itertools import combinations
+from itertools import combinations, permutations
 from math import comb
 from operator import or_
 
@@ -74,7 +74,7 @@ def coverage(tickets):
 
 
 def balance_five_game_slips(tickets):
-    """10게임을 두 용지에 나누는 126가지 방법의 용지별 5등 이상 확률을 비교한다."""
+    """두 용지의 5등 이상 확률을 균형 있게 하고 앞 2·3·4게임의 적중 범위를 넓힌다."""
     masks = _ticket_masks(tickets)
     if len(masks) != 10:
         raise ValueError("two five-game slips require ten games")
@@ -91,10 +91,21 @@ def balance_five_game_slips(tickets):
 
     all_games = (1 << 10) - 1
 
+    @lru_cache(maxsize=None)
+    def prize_draws(mask):
+        return int(frequencies[(patterns & mask) != 0].sum())
+
     def winning_counts(first):
         first_mask = sum(1 << i for i in first)
-        return (int(frequencies[(patterns & first_mask) != 0].sum()),
-                int(frequencies[(patterns & (all_games ^ first_mask)) != 0].sum()))
+        return prize_draws(first_mask), prize_draws(all_games ^ first_mask)
+
+    def prefix_counts(group):
+        mask = 0
+        counts = []
+        for i in group:
+            mask |= 1 << i
+            counts.append(prize_draws(mask))
+        return counts
 
     original = tuple(range(5))
     first = original
@@ -105,13 +116,21 @@ def balance_five_game_slips(tickets):
         counts = winning_counts(candidate)
         if (min(counts), sum(counts)) > (min(best_counts), sum(best_counts)):
             first, best_counts = candidate, counts
-    order = [*first, *(i for i in range(10) if i not in first)]
+    groups = (first, tuple(i for i in range(10) if i not in first))
+    # 한 게임의 경우의 수는 모두 같고 다섯 게임의 합집합은 순서와 무관하다.
+    # permutations가 원래 순서로 시작하므로 완전히 동률일 때는 원래 순서를 유지한다.
+    ordered_groups = [max(permutations(group), key=lambda row: prefix_counts(row)[1:4])
+                      for group in groups]
+    order = [*ordered_groups[0], *ordered_groups[1]]
     return order, {
         "objective": "용지별로 한 게임 이상 본번호 3개 이상 적중할 경우의 수 중 작은 값을 최대화한다. 동률이면 두 용지의 경우의 수 합을 비교한다.",
         "partitions_checked": comb(9, 4),
         "total_outcomes": TOTAL_OUTCOMES,
         "original_prize_draws_per_slip": list(original_counts),
         "prize_draws_per_slip": list(best_counts),
+        "prefix_objective": "각 용지의 앞 2게임, 3게임, 4게임 순으로 5등 이상 적중할 경우의 수를 최대화한다.",
+        "before_ordering_prize_draws_by_prefix": [prefix_counts(group) for group in groups],
+        "prize_draws_by_prefix": [prefix_counts(group) for group in ordered_groups],
         "source_game_order": [i + 1 for i in order],
         "distinct_numbers_per_slip": [
             reduce(or_, (masks[i] for i in group)).bit_count()

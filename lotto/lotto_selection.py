@@ -55,7 +55,10 @@ def _shared_pair_portfolio(weekly):
     }
     batch.attrs["combination_selection"] = selection
     batch.attrs["weekly_review"] = {
-        **weekly, "selection_policy": selection["policy"], "combination_selection": selection,
+        "version": selection["policy"], "history_sha256": weekly["history_sha256"],
+        "target_draw": weekly["target_draw"], "selection_seed": weekly["selection_seed"],
+        "selection_policy": selection["policy"], "combination_selection": selection,
+        "selected_strength": 0.0, "effective_methods": [], "inclusion_estimates": [6 / 45] * 45,
         "portfolio_diagnostics": portfolio_diagnostics(tickets),
     }
     return batch
@@ -83,7 +86,7 @@ def select_weekly_portfolio(history, generate_screened, set_count=10):
     batches = {"screened": screened.rename(columns={"조합점수": "종합점수"})}
     if len(history) >= 2:
         batches["cluster"] = generate_cluster(history, set_count=set_count)
-    if set_count == 10 and weekly["selection_policy"] == "balanced_uniform_tie":
+    if set_count == 10:
         batches["shared_pairs"] = _shared_pair_portfolio(weekly)
     comparisons = {name: describe_batch(batch, set_count) for name, batch in batches.items()}
     if "shared_pairs" in comparisons:
@@ -99,6 +102,7 @@ def select_weekly_portfolio(history, generate_screened, set_count=10):
     winner = batches[selected]
     if set_count == 10:
         winner = _arrange_slips(winner, comparisons[selected])
+    winner_review = winner.attrs.get("weekly_review", {})
     evidence = {
         "objective": "같은 장수에서 한 장 이상 본번호 3개 적중 이상. 동률이면 4개 이상, 다음은 screened.",
         "assumption": "모든 6/45 당첨 조합은 같은 확률이며 서로 다른 10장의 1등 확률은 같다.",
@@ -106,9 +110,12 @@ def select_weekly_portfolio(history, generate_screened, set_count=10):
         "compared": comparisons,
         "screened_version": VERSION,
         "screened_policy": weekly["selection_policy"],
+        "screened_selected_strength": weekly["selected_strength"],
+        "screened_effective_methods": weekly["effective_methods"],
+        "screened_inclusion_estimates": weekly["inclusion_estimates"],
         "selection_seed": weekly["selection_seed"],
-        "selected_strength": weekly["selected_strength"],
-        "effective_methods": weekly["effective_methods"],
+        "selected_strength": winner_review.get("selected_strength"),
+        "effective_methods": winner_review.get("effective_methods", []),
         "method_screening": weekly["method_screening"],
         "review_rounds": weekly["review_rounds"],
         "mean_brier_losses": weekly["mean_brier_losses"],
