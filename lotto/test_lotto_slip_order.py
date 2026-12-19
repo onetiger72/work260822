@@ -11,7 +11,7 @@ from lotto_coverage import balance_five_game_slips
 
 class SlipOrderTests(unittest.TestCase):
     def test_each_slip_orders_prefixes_by_exact_prize_draw_count(self):
-        rng = random.Random(1254)
+        rng = random.Random(1255)
         numbers = range(1, 13)
         tickets = [rng.sample(numbers, 6) for _ in range(10)]
         draws = list(combinations(numbers, 6))
@@ -21,7 +21,7 @@ class SlipOrderTests(unittest.TestCase):
             order, review = balance_five_game_slips(tickets)
 
         winners = [
-            {index for index, draw in enumerate(draws) if len(set(ticket).intersection(draw)) >= 3}
+            {index for index, draw in enumerate(draws) if len(set(ticket).intersection(draw)) >= 5}
             for ticket in tickets
         ]
 
@@ -33,8 +33,19 @@ class SlipOrderTests(unittest.TestCase):
                 counts.append(len(covered))
             return counts
 
+        def split_score(group):
+            first = set(group)
+            second = set(range(10)) - first
+            counts = [len(set.union(*(winners[i] for i in side))) for side in (first, second)]
+            return min(counts), sum(counts)
+
         self.assertEqual(sorted(order), list(range(10)))
+        self.assertEqual(review["prize_draws_minimum_main_hits"], 5)
+        self.assertEqual(split_score(order[:5]), max(map(split_score, combinations(range(10), 5))))
         for slip_index, group in enumerate((order[:5], order[5:])):
+            jackpot_draws = set(draws).intersection(tuple(sorted(tickets[i])) for i in group)
+            self.assertEqual(len(jackpot_draws), review["jackpot_draws_per_slip"][slip_index])
+            self.assertEqual(len(jackpot_draws), 5)
             counts = prefix_counts(group)
             self.assertEqual(counts, review["prize_draws_by_prefix"][slip_index])
             self.assertEqual(counts[-1], review["prize_draws_per_slip"][slip_index])

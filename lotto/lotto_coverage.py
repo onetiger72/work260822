@@ -10,6 +10,8 @@ from lotto_validation import strict_int
 
 
 TOTAL_OUTCOMES = comb(45, 6)
+TARGET_MAIN_HITS = 6
+SECONDARY_MAIN_HITS = 5
 
 
 @lru_cache(maxsize=14)
@@ -74,19 +76,21 @@ def coverage(tickets):
 
 
 def balance_five_game_slips(tickets):
-    """두 용지의 5등 이상 확률을 균형 있게 하고 앞 2·3·4게임의 적중 범위를 넓힌다."""
+    """같은 수의 서로 다른 게임은 1등 확률이 같으므로 배치는 본번호 5개 이상으로 비교한다."""
     masks = _ticket_masks(tickets)
     if len(masks) != 10:
         raise ValueError("two five-game slips require ten games")
 
-    # 추첨마다 본번호가 3개 이상 일치하는 게임들을 10비트로 표시한다.
+    # 서로 다른 게임마다 정확히 한 추첨 결과에서 1등이므로 1등 경우의 수는 게임 수다.
+    # 두 번째 기준인 본번호 5개 이상은 한 추첨에서 여러 게임이 동시에 충족할 수 있다.
     # 한 번 센 뒤 각 용지와 적중 게임이 겹치는 결과 수를 바로 구할 수 있다.
     patterns = np.arange(1 << 10, dtype=np.uint16)
     frequencies = np.zeros(len(patterns), dtype=np.int64)
     for lower, upper in _draw_halves():
         winners = np.zeros((len(lower), len(upper)), dtype=np.uint16)
         for index, mask in enumerate(masks):
-            np.bitwise_or(winners, 1 << index, out=winners, where=_main_hits(lower, upper, mask) >= 3)
+            qualifying = _main_hits(lower, upper, mask) >= SECONDARY_MAIN_HITS
+            np.bitwise_or(winners, 1 << index, out=winners, where=qualifying)
         frequencies += np.bincount(winners.ravel(), minlength=len(patterns))
 
     all_games = (1 << 10) - 1
@@ -123,12 +127,16 @@ def balance_five_game_slips(tickets):
                       for group in groups]
     order = [*ordered_groups[0], *ordered_groups[1]]
     return order, {
-        "objective": "용지별로 한 게임 이상 본번호 3개 이상 적중할 경우의 수 중 작은 값을 최대화한다. 동률이면 두 용지의 경우의 수 합을 비교한다.",
+        "objective": f"한 용지의 서로 다른 다섯 게임은 1등이 되는 추첨 결과가 다섯 가지다. "
+                     f"본번호 {SECONDARY_MAIN_HITS}개 이상 적중하는 경우의 수로 두 용지 중 작은 값을 최대화하고 동률이면 합을 비교한다.",
         "partitions_checked": comb(9, 4),
         "total_outcomes": TOTAL_OUTCOMES,
+        "jackpot_draws_per_slip": [len(group) for group in ordered_groups],
+        "prize_draws_minimum_main_hits": SECONDARY_MAIN_HITS,
         "original_prize_draws_per_slip": list(original_counts),
         "prize_draws_per_slip": list(best_counts),
-        "prefix_objective": "각 용지의 앞 2게임, 3게임, 4게임 순으로 5등 이상 적중할 경우의 수를 최대화한다.",
+        "prefix_objective": f"앞에서 선택한 게임 수만큼 1등 추첨 결과가 있다. "
+                            f"앞 2게임, 3게임, 4게임 순으로 본번호 {SECONDARY_MAIN_HITS}개 이상 맞히는 경우의 수를 최대화한다.",
         "before_ordering_prize_draws_by_prefix": [prefix_counts(group) for group in groups],
         "prize_draws_by_prefix": [prefix_counts(group) for group in ordered_groups],
         "source_game_order": [i + 1 for i in order],

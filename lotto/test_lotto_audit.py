@@ -90,6 +90,27 @@ class AuditTests(unittest.TestCase):
         self.assertEqual({r["column"]: r["correct"] for r in stale},
                          {"실제번호1": actual[0], "실제보너스": bonus, "당첨등수": "1등", "평가상태": "평가완료"})
 
+    def test_pending_rows_are_scored_and_missing_completed_fields_are_reported(self):
+        from lotto_storage import prediction_evaluation
+        history = dated_history(1)
+        main = [int(history.at[0, f"번호{i}"]) for i in range(1, 7)]
+        bonus = int(history.at[0, "보너스"])
+        others = [n for n in range(1, 46) if n not in main and n != bonus]
+        tickets = [main, others[:6], others[6:12]]
+        rows = [{"예측회차": 1, "세트": game, **{f"번호{i}": n for i, n in enumerate(ticket, 1)}}
+                for game, ticket in enumerate(tickets, 1)]
+        rows[0]["평가상태"] = "대기"
+        rows[2].update(prediction_evaluation(tickets[2], main, bonus))
+        rows[2]["본번호일치수"] = pd.NA
+        rows[2]["당첨등수"] = " "
+        record = compare_saved_predictions(history, pd.DataFrame(rows))[0]
+        self.assertEqual(record["main_hits"], [6, 0, 0])
+        self.assertEqual(record["pending_evaluation_set_ids"], [1, 2])
+        self.assertEqual(record["stored_evaluation_mismatches"], [
+            {"set_id": 3, "column": "본번호일치수", "stored": None, "correct": 0},
+            {"set_id": 3, "column": "당첨등수", "stored": None, "correct": "낙첨"},
+        ])
+
     def test_saved_and_feedback_reports_distinguish_scattered_six_from_exact_six(self):
         from benchmark_audit import load_module
         history = dated_history(3)

@@ -1,4 +1,4 @@
-"""같은 장수의 후보별로 5등 이상을 얻는 추첨 조합 수를 비교한다."""
+"""1등에 해당하는 추첨 경우의 수를 먼저 비교하고 동률이면 본번호 5개 이상을 비교한다."""
 from hashlib import sha256
 from itertools import combinations
 from pathlib import Path
@@ -7,7 +7,8 @@ import numpy as np
 import pandas as pd
 
 from lotto import generate_prediction_sets as generate_cluster
-from lotto_coverage import TOTAL_OUTCOMES, balance_five_game_slips, coverage
+from lotto_coverage import (SECONDARY_MAIN_HITS, TARGET_MAIN_HITS, TOTAL_OUTCOMES,
+                            balance_five_game_slips, coverage)
 from lotto_portfolio import NUMBER_COLUMNS, VERSION, portfolio_diagnostics
 
 
@@ -47,7 +48,8 @@ def _shared_pair_portfolio(weekly):
     batch["종합점수"] = 6 * 6 / 45
     selection = {
         "policy": "shared_pairs_uniform",
-        "objective": "at_least_one_ticket_with_three_main_hits",
+        "objective": "at_least_one_ticket_with_six_main_hits",
+        "secondary_objective": "at_least_one_ticket_with_five_or_more_main_hits",
         "model": "uniform_6_of_45",
         "per_ticket_model_mass": [1 / TOTAL_OUTCOMES] * 10,
         "portfolio_model_exact_six_mass": 10 / TOTAL_OUTCOMES,
@@ -96,7 +98,7 @@ def select_weekly_portfolio(history, generate_screened, set_count=10):
 
     def priority(name):
         counts = comparisons[name]["coverage"]["hit_counts"]
-        return counts["3"], counts["4"], name == "screened"
+        return counts[str(TARGET_MAIN_HITS)], counts[str(SECONDARY_MAIN_HITS)], name == "shared_pairs"
 
     selected = max(batches, key=priority)
     winner = batches[selected]
@@ -104,8 +106,10 @@ def select_weekly_portfolio(history, generate_screened, set_count=10):
         winner = _arrange_slips(winner, comparisons[selected])
     winner_review = winner.attrs.get("weekly_review", {})
     evidence = {
-        "objective": "같은 장수에서 한 장 이상 본번호 3개 적중 이상. 동률이면 4개 이상, 다음은 screened.",
-        "assumption": "모든 6/45 당첨 조합은 같은 확률이며 서로 다른 10장의 1등 확률은 같다.",
+        "objective": (f"한 게임이라도 본번호 {TARGET_MAIN_HITS}개를 모두 맞히는 추첨 경우의 수를 최대화한다. "
+                      f"동률이면 본번호 {SECONDARY_MAIN_HITS}개 이상인 경우를 비교하고, "
+                      "두 기준 모두 동률이면 shared_pairs, 그다음은 screened를 우선한다."),
+        "assumption": "공정한 6/45 추첨에서 한 게임이라도 1등에 당첨될 확률은 서로 다른 조합 수를 8,145,060으로 나눈 값이다.",
         "selected": selected,
         "compared": comparisons,
         "screened_version": VERSION,

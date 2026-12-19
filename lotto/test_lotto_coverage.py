@@ -74,15 +74,16 @@ class CoverageTests(unittest.TestCase):
             slips = candidate["five_game_slips"]
             self.assertEqual(slips["partitions_checked"], 126)
             self.assertEqual(sorted(slips["source_game_order"]), list(range(1, 11)))
-            self.assertEqual(slips["distinct_numbers_per_slip"], [27, 27])
-            self.assertLess(min(slips["original_prize_draws_per_slip"]), min(slips["prize_draws_per_slip"]))
+            self.assertEqual(slips["distinct_numbers_per_slip"],
+                             [len(set().union(*group)) for group in (tickets[:5], tickets[5:])])
+            self.assertEqual(slips["prize_draws_per_slip"], [1_175, 1_175])
             if not batches:
-                exact = [coverage(group)["hit_counts"]["3"] for group in (tickets[:5], tickets[5:])]
+                exact = [coverage(group)["hit_counts"]["5"] for group in (tickets[:5], tickets[5:])]
                 self.assertEqual(slips["prize_draws_per_slip"], exact)
                 self.assertEqual(exact[0], exact[1])
                 original = [row for _, row in sorted(zip(slips["source_game_order"], tickets))]
                 self.assertEqual(slips["original_prize_draws_per_slip"],
-                                 [coverage(group)["hit_counts"]["3"] for group in (original[:5], original[5:])])
+                                 [coverage(group)["hit_counts"]["5"] for group in (original[:5], original[5:])])
             self.assertEqual(selected.attrs["weekly_review"]["selection_policy"], "shared_pairs_uniform")
             batches.append(tickets)
         self.assertEqual(batches[0], batches[1])
@@ -93,6 +94,25 @@ class CoverageTests(unittest.TestCase):
         generate = partial(portfolio.generate_prediction_sets, calculate_scores=lambda _: {})
         _, evidence = select_weekly_portfolio(history, generate, set_count=5)
         self.assertNotIn("shared_pairs", evidence["compared"])
+
+    def test_equal_jackpot_counts_are_decided_by_five_hit_outcomes(self):
+        history = make_history(2)
+        screened = portfolio.generate_prediction_sets(history, calculate_scores=lambda _: {}, set_count=3)
+        screened[portfolio.NUMBER_COLUMNS] = np.array([
+            [1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 7, 8], [9, 10, 11, 12, 13, 14],
+        ])
+        cluster = screened.rename(columns={"조합점수": "종합점수"})
+        cluster[portfolio.NUMBER_COLUMNS] = np.array([
+            [1, 2, 3, 4, 5, 6], [1, 2, 3, 7, 8, 9], [1, 2, 3, 10, 11, 12],
+        ])
+        with patch("lotto_selection.generate_cluster", return_value=cluster):
+            _, evidence = select_weekly_portfolio(history, lambda *args, **kwargs: screened, set_count=3)
+        counts = {name: info["coverage"]["hit_counts"] for name, info in evidence["compared"].items()}
+        self.assertEqual(counts["screened"]["6"], 3)
+        self.assertEqual(counts["cluster"]["6"], 3)
+        self.assertGreater(counts["screened"]["3"], counts["cluster"]["3"])
+        self.assertLess(counts["screened"]["5"], counts["cluster"]["5"])
+        self.assertEqual(evidence["selected"], "cluster")
 
     def test_nonuniform_model_is_compared_with_the_uniform_ten_game_baseline(self):
         history = make_history(1)
@@ -109,12 +129,16 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(evidence["screened_inclusion_estimates"], probabilities.tolist())
         self.assertEqual(evidence["selected"], "shared_pairs")
         compared = evidence["compared"]
-        self.assertEqual(compared["shared_pairs"]["coverage"]["hit_counts"]["3"], 1_875_065)
-        self.assertLess(compared["screened"]["coverage"]["hit_counts"]["3"], 1_875_065)
+        self.assertEqual(compared["shared_pairs"]["coverage"]["hit_counts"]["5"], 2_350)
+        self.assertLess(compared["screened"]["coverage"]["hit_counts"]["5"], 2_350)
         self.assertEqual(evidence["selected_strength"], 0.0)
         self.assertEqual(evidence["effective_methods"], [])
         review = selected.attrs["weekly_review"]
         self.assertEqual(review["version"], "shared_pairs_uniform")
+        selection = review["combination_selection"]
+        self.assertEqual(selection["objective"], "at_least_one_ticket_with_six_main_hits")
+        self.assertEqual(selection["secondary_objective"], "at_least_one_ticket_with_five_or_more_main_hits")
+        self.assertEqual(selection["uniform_exact_six_probability"], 10 / comb(45, 6))
         self.assertEqual(review["selected_strength"], 0.0)
         self.assertEqual(review["effective_methods"], [])
         self.assertEqual(review["inclusion_estimates"], [6 / 45] * 45)

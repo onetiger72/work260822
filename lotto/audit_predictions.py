@@ -74,15 +74,27 @@ def compare_saved_predictions(history, predictions):
                               record["set_ids"], tickets, actual_numbers, evaluations))
             record.update(combination_hit_diagnostics(tickets, actual_numbers))
             stale = []
+            pending = []
             for (_, row), evaluation in zip(group.iterrows(), evaluations):
+                set_id = int(row["세트"])
+                stored_fields = {}
                 for column, expected in evaluation.items():
                     value = row[column]
                     if pd.isna(value) or (isinstance(value, str) and not value.strip()):
                         continue
-                    stored = str(value) if isinstance(expected, str) else strict_int(value)
+                    stored_fields[column] = str(value) if isinstance(expected, str) else strict_int(value)
+                status = stored_fields.get("평가상태")
+                if status in (None, "대기") and stored_fields.keys() <= {"평가상태"}:
+                    pending.append(set_id)
+                    continue
+                for column, expected in evaluation.items():
+                    stored = stored_fields.get(column)
+                    if stored is None and status != "평가완료":
+                        continue
                     if stored != expected:
-                        stale.append({"set_id": int(row["세트"]), "column": column,
+                        stale.append({"set_id": set_id, "column": column,
                                       "stored": stored, "correct": expected})
+            record["pending_evaluation_set_ids"] = pending
             record["stored_evaluation_mismatches"] = stale
         else:
             record["status"] = "result_unavailable"

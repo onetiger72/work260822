@@ -19,6 +19,7 @@ from lotto_storage import (PREDICTION_COLUMNS, csv_sha256, load_history, load_pr
                            validate_prediction_history, write_csv_atomic)
 
 from lotto_weekly import latest_completed_draw, verify_latest_result, verify_prediction_window
+from lotto_coverage import SECONDARY_MAIN_HITS, TARGET_MAIN_HITS
 from lotto_selection import describe_batch, generator_source_hashes, select_weekly_portfolio
 
 from lotto_portfolio import (combination_hit_diagnostics,
@@ -1704,8 +1705,9 @@ def _print_new_evaluation_summary(
               f"한 세트와의 적중 차이 : {combination['fragmentation_gap']}개")
         if combination["all_six_scattered"]:
             print("본번호 6개가 전체에는 있으나 여러 세트에 흩어져 6개 완전 적중은 없습니다.")
-        print(f"본번호 6개 완전 적중 세트 : {combination['exact_six_sets']}개")
+        print(f"1등(본번호 6개 일치) 세트 수 : {combination['exact_six_sets']}개")
         print(f"최고 당첨 등수 : {best_prize}")
+        print(f"본번호 {SECONDARY_MAIN_HITS}개 이상 적중 세트 수 : {int((hit_counts >= SECONDARY_MAIN_HITS).sum())}개")
         print(
             "5등 이상 당첨 세트 수 : "
             f"{sum(prize != '낙첨' for prize in prize_names)}개"
@@ -1779,6 +1781,15 @@ def save_prediction_sets(df, filename=PREDICTION_FILE, manual_review=None, *,
                      before_replace=verify_before_replace)
     _print_new_evaluation_summary(combined, new_evaluations, df)
     print(f"{target}회 검토 통과 · {len(current)}세트 저장 · SHA256 {result['input_sha256']}")
+    selected_coverage = evidence["compared"][evidence["selected"]]["coverage"]
+    hit_counts = selected_coverage["hit_counts"]
+    jackpot_draws = hit_counts[str(TARGET_MAIN_HITS)]
+    secondary_draws = hit_counts[str(SECONDARY_MAIN_HITS)]
+    total_draws = selected_coverage["total_outcomes"]
+    print(f"공정한 추첨에서 {len(current)}게임 중 1등(본번호 {TARGET_MAIN_HITS}개 일치)이 나올 확률 "
+          f"{jackpot_draws / total_draws:.7%} ({jackpot_draws:,}/{total_draws:,})")
+    print(f"같은 묶음에서 한 게임이라도 본번호 {SECONDARY_MAIN_HITS}개 이상 맞힐 확률 "
+          f"{secondary_draws / total_draws:.5%} ({secondary_draws:,}/{total_draws:,})")
     print(current[["세트"] + NUMBER_COLUMNS].to_string(index=False))
     current.attrs["prediction_feedback"] = calculate_prediction_feedback(combined)[0]
     return current
