@@ -31,8 +31,8 @@ def _ticket_masks(tickets):
         if len(numbers) != 6 or len(set(numbers)) != 6 or not all(1 <= n <= 45 for n in numbers):
             raise ValueError("each ticket requires six distinct numbers in 1..45")
         masks.append(sum(1 << (n - 1) for n in numbers))
-    if not 1 <= len(masks) <= 10 or len(set(masks)) != len(masks):
-        raise ValueError("coverage requires 1 to 10 distinct tickets")
+    if not 1 <= len(masks) <= 15 or len(set(masks)) != len(masks):
+        raise ValueError("coverage requires 1 to 15 distinct tickets")
     return masks
 
 
@@ -48,7 +48,7 @@ def _main_hits(lower, upper, mask):
 
 
 def coverage(tickets):
-    """공정 추첨에서 1~10장의 3·4·5·6개 이상 적중 결과 수와 확률을 반환한다.
+    """공정 추첨에서 1~15게임의 3·4·5·6개 이상 적중 결과 수와 확률을 반환한다.
 
     1~22와 23~45에서 각각 k개와 6-k개를 뽑는 일곱 경우가 전체 추첨을
     정확히 한 번씩 센다. 같은 추첨에서 여러 장이 적중해도 최고 적중수만 센다.

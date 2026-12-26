@@ -1,4 +1,5 @@
 """1등에 해당하는 추첨 경우의 수를 먼저 비교하고 동률이면 본번호 5개 이상을 비교한다."""
+from collections import Counter
 from hashlib import sha256
 from itertools import combinations
 from pathlib import Path
@@ -81,7 +82,7 @@ def _arrange_slips(batch, comparison):
     return arranged
 
 
-def select_weekly_portfolio(history, generate_screened, set_count=10):
+def _select_base_portfolio(history, generate_screened, set_count):
     target = int(history["회차"].max()) + 1
     screened = generate_screened(history, target_draw=target, set_count=set_count)
     weekly = screened.attrs["weekly_review"]
@@ -126,3 +127,61 @@ def select_weekly_portfolio(history, generate_screened, set_count=10):
         "source_sha256": generator_source_hashes(),
     }
     return winner, evidence
+
+
+def select_weekly_portfolio(history, generate_screened, set_count=15):
+    """15게임은 기존 두 용지를 고정한 채 세 번째 용지의 배치만 비교한다."""
+    if set_count != 15:
+        return _select_base_portfolio(history, generate_screened, set_count)
+
+    base, evidence = _select_base_portfolio(history, generate_screened, 10)
+    # shared_pairs는 10게임의 6개·5개 이상 적중 상한을 모두 달성하고 동률 우선이다.
+    # 이 구조에서는 앞 여섯 게임에 하나씩 전용 번호가 있고 마지막 네 게임은 서로 독립된 번호 묶음이다.
+    tickets = base[NUMBER_COLUMNS].to_numpy().tolist()
+    exposures = Counter(number for ticket in tickets for number in ticket)
+    singletons = [next(n for n in ticket if exposures[n] == 1) for ticket in tickets[:6]]
+    weekly = base.attrs["weekly_review"]
+    # 첫 15게임 회차의 용지 순서에서 시작해, 매주 각 묶음에서 빠지는 번호의 위치를 순환한다.
+    offset = (weekly["target_draw"] - 1256) % 6
+    pairings = {
+        "supplemented_triangle": [(0, 1), (1, 2), (0, 2), (3, 4), (4, 5)],
+        "supplemented_path": [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)],
+    }
+    batches = {}
+    comparisons = {}
+    for name, pairs in pairings.items():
+        rows = []
+        for i, (left, right) in enumerate(pairs):
+            numbers = [ticket[(offset + i) % 6] for ticket in tickets[6:]]
+            rows.append(sorted([singletons[left], singletons[right], *numbers]))
+        extra = pd.DataFrame(rows, columns=NUMBER_COLUMNS)
+        extra["세트"] = range(11, 16)
+        extra["종합점수"] = 6 * 6 / 45
+        batches[name] = pd.concat([base, extra], ignore_index=True)
+        comparisons[name] = describe_batch(batches[name], 15)
+
+    def priority(name):
+        hits = comparisons[name]["coverage"]["hit_counts"]
+        return hits["6"], hits["5"], hits["3"]
+
+    selected = max(comparisons, key=priority)
+    winner = batches[selected]
+    selection = {
+        **weekly["combination_selection"], "policy": selected,
+        "tertiary_objective": "at_least_one_ticket_with_three_or_more_main_hits",
+        "per_ticket_model_mass": [1 / TOTAL_OUTCOMES] * 15,
+        "portfolio_model_exact_six_mass": 15 / TOTAL_OUTCOMES,
+        "uniform_exact_six_probability": 15 / TOTAL_OUTCOMES,
+    }
+    winner.attrs["combination_selection"] = selection
+    winner.attrs["weekly_review"] = {
+        **weekly, "version": selected, "selection_policy": selected,
+        "combination_selection": selection, "portfolio_diagnostics": comparisons[selected]["overlap"],
+    }
+    base_review = {key: evidence[key] for key in ("objective", "selected", "compared")}
+    return winner, {
+        **evidence, "base_ten_games": base_review, "supplement_column_offset": offset,
+        "selected": selected, "compared": comparisons,
+        "objective": ("기존 1~10번 게임과 순서를 보존한다. 세 번째 용지의 두 후보를 포함한 "
+                      "각 15게임에서 본번호 6개, 5개 이상, 3개 이상 적중하는 경우의 수를 차례로 비교한다."),
+    }

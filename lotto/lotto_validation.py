@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 
 import pandas as pd
 
-from lotto_weekly import PredictionWindowError, verify_prediction_window
+from lotto_weekly import DEFAULT_GAME_COUNT, PredictionWindowError, verify_prediction_window
 
 NUMBERS = [f"번호{i}" for i in range(1, 7)]
 RESULT_FIELDS = [f"실제번호{i}" for i in range(1, 7)] + [
@@ -62,7 +62,7 @@ def validate_history(df):
     return sorted(rows, key=lambda row: row["회차"])
 
 
-def build_payload(history, candidates, predictions, fetch_draw, expected_count=10,
+def build_payload(history, candidates, predictions, fetch_draw, expected_count=DEFAULT_GAME_COUNT,
                   selection_evidence=None, now=None):
     """후보 전부와 직전 회차 재채점·공식 대조를 한 검토 입력으로 묶는다."""
     rows = validate_history(history)
@@ -142,7 +142,7 @@ def validate_review(review, payload, fingerprint):
     return review
 
 
-def final_review(history, candidates, predictions, fetch_draw, client=None, expected_count=10,
+def final_review(history, candidates, predictions, fetch_draw, client=None, expected_count=DEFAULT_GAME_COUNT,
                  manual_review=None, selection_evidence=None, now=None, mode=None):
     """검토 요청·응답·상태를 메모리로 반환한다. 수동 대기와 최종 확정을 구분한다.
 

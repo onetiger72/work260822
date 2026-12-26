@@ -30,7 +30,8 @@ def main():
     fetch_draw = (lambda _: None) if args.offline else app.get_lotto_draw
     proposal = json.load(sys.stdin) if args.manual_response else None
     result = final_review(history, predictions[predictions["예측회차"] == target],
-                          predictions, fetch_draw, manual_review=proposal,
+                          predictions, fetch_draw, expected_count=app.PREDICTION_SET_COUNT,
+                          manual_review=proposal,
                           mode="manual" if args.offline or args.manual_response else None)
     print_review(result)
     if "payload" in result:

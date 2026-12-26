@@ -1,5 +1,6 @@
 """Behavioral checks for chronological calibration and six-main-number tickets."""
 import unittest
+from functools import partial
 from itertools import combinations
 from unittest.mock import patch
 
@@ -7,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 import lotto_portfolio as portfolio
+from lotto_selection import select_weekly_portfolio
 
 
 def make_history(count):
@@ -17,6 +19,29 @@ def make_history(count):
         rows.append({"회차": draw, "보너스": bonus,
                      **dict(zip(portfolio.NUMBER_COLUMNS, numbers))})
     return pd.DataFrame(rows)
+
+
+class WeeklySupplementTests(unittest.TestCase):
+    def test_default_keeps_both_slips_and_compares_complete_fifteen_game_batches(self):
+        history = make_history(1)
+        generate = partial(portfolio.generate_prediction_sets, calculate_scores=lambda _: {})
+        batch, evidence = select_weekly_portfolio(history, generate)
+        base = evidence["base_ten_games"]
+        original = base["compared"][base["selected"]]["tickets"]
+        self.assertEqual(batch["세트"].tolist(), list(range(1, 16)))
+        self.assertEqual(batch[portfolio.NUMBER_COLUMNS].iloc[:10].values.tolist(), original)
+        winner = evidence["compared"][evidence["selected"]]
+        self.assertEqual(winner["tickets"], batch[portfolio.NUMBER_COLUMNS].values.tolist())
+        self.assertEqual(winner["overlap"]["max_pairwise_overlap"], 1)
+        self.assertEqual(winner["coverage"]["hit_counts"]["3"], 2_710_919)
+        for candidate in evidence["compared"].values():
+            self.assertEqual(candidate["tickets"][:10], original)
+            self.assertEqual(candidate["coverage"]["hit_counts"]["6"], 15)
+            self.assertEqual(candidate["coverage"]["hit_counts"]["5"], 3_525)
+            self.assertLessEqual(candidate["coverage"]["hit_counts"]["3"], 2_710_919)
+        details = batch.attrs["weekly_review"]["combination_selection"]
+        self.assertEqual(len(details["per_ticket_model_mass"]), 15)
+        self.assertEqual(details["uniform_exact_six_probability"], 15 / 8_145_060)
 
 
 class ProbabilityTests(unittest.TestCase):

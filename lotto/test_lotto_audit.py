@@ -46,6 +46,8 @@ class AuditTests(unittest.TestCase):
         bonus = int(history.at[0, "보너스"])
         others = [n for n in range(1, 46) if n not in main and n != bonus]
         tickets = {
+            15: main,
+            11: others[:6],
             6: main[:5] + [bonus],
             5: [main[1], bonus] + others[:4],
             2: [main[0], main[1], main[2]] + others[:3],
@@ -55,8 +57,8 @@ class AuditTests(unittest.TestCase):
             {"예측회차": 1, "세트": set_id, **{f"번호{i}": n for i, n in enumerate(ticket, 1)}}
             for set_id, ticket in tickets.items()
         ])
-        first, second = compare_saved_predictions(history, predictions)[0]["five_game_slips"]
-        self.assertEqual([first["slip"], second["slip"]], [1, 2])
+        first, second, third = compare_saved_predictions(history, predictions)[0]["five_game_slips"]
+        self.assertEqual([first["slip"], second["slip"], third["slip"]], [1, 2, 3])
         self.assertEqual([g["set_id"] for g in first["games"]], [1, 2, 5])
         self.assertEqual([g["main_hits"] for g in first["games"]], [1, 3, 1])
         self.assertEqual(first["sum_main_hits"], 5)
@@ -66,6 +68,8 @@ class AuditTests(unittest.TestCase):
         self.assertEqual([g["prize"] for g in first["games"]], ["낙첨", "5등", "낙첨"])
         self.assertEqual(second["games"], [{"set_id": 6, "matched_main_numbers": main[:5],
                                             "main_hits": 5, "bonus_hit": 1, "prize": "2등"}])
+        self.assertEqual([(g["set_id"], g["main_hits"], g["prize"]) for g in third["games"]],
+                         [(11, 0, "낙첨"), (15, 6, "1등")])
         from benchmark_audit import load_module
         app = load_module("slip_summary_test", Path(__file__).resolve().parent / "로또 당첨번호 예측.py")
         evaluated, draws = app.evaluate_prediction_history(predictions, history)
@@ -75,6 +79,7 @@ class AuditTests(unittest.TestCase):
         self.assertIn("1장 게임별 본번호 적중 1번 1개, 2번 3개, 5번 1개", output.getvalue())
         self.assertIn("적중 합계 5개, 서로 다른 본번호 3개", output.getvalue())
         self.assertIn("2장 게임별 본번호 적중 6번 5개", output.getvalue())
+        self.assertIn("3장 게임별 본번호 적중 11번 0개, 15번 6개", output.getvalue())
 
     def test_audit_checks_filled_actual_numbers_bonus_prize_and_status(self):
         history = dated_history(1)

@@ -229,7 +229,7 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual(result.attrs["final_review"]["status"], "manual_review_pending")
                 request = result.attrs["final_review"]["request"]
                 proposal = {"input_sha256": request["input_sha256"], "target_draw": 4,
-                            "verdict": "pass", "reason": "Checked supplied batch", "checked_set_ids": list(range(1, 11))}
+                            "verdict": "pass", "reason": "Checked supplied batch", "checked_set_ids": list(range(1, 16))}
                 generate.reset_mock()
                 second = app.save_prediction_sets(history, filename=str(prediction_path),
                                                   manual_review=proposal, now=before_draw)
@@ -245,13 +245,32 @@ class StorageTests(unittest.TestCase):
                 self.assertTrue(reviewed.attrs["final_review"]["finalized"])
                 self.assertEqual(prediction_path.read_bytes(), confirmed)
             saved = pd.read_csv(prediction_path)
-            self.assertEqual(len(saved), 20)
+            self.assertEqual(len(saved), 25)
+            self.assertEqual(saved.loc[saved["예측회차"] == 4, "세트"].tolist(), list(range(1, 16)))
             self.assertEqual(list(saved.columns), app.PREDICTION_FILE_COLUMNS)
             pd.testing.assert_frame_equal(saved[saved["예측회차"] == 3][app.NUMBER_COLUMNS].reset_index(drop=True),
                                           prior[app.NUMBER_COLUMNS].reset_index(drop=True))
             self.assertTrue(saved[saved["예측회차"] == 3]["본번호일치수"].notna().all())
             self.assertEqual(history_bytes, history_path.read_bytes())
             self.assertEqual({p.name for p in root.iterdir()}, {history_path.name, prediction_path.name})
+
+    def test_upgrade_preserves_a_saved_game_even_if_it_matches_a_proposed_extra(self):
+        app = load_app()
+        generated = pd.DataFrame([
+            {"세트": i, "종합점수": 0.8, **dict(zip(app.NUMBER_COLUMNS, range(i, i + 6)))}
+            for i in range(1, 16)
+        ])
+        saved = generated.iloc[:10].copy()
+        saved["예측회차"] = 4
+        saved["평가상태"] = "대기"
+        saved.loc[0, app.NUMBER_COLUMNS] = generated.loc[10, app.NUMBER_COLUMNS].tolist()
+        saved.loc[0, "종합점수"] = 99
+        saved = app.validate_prediction_history(saved)
+        upgraded = app._complete_weekly_batch(saved, generated, 4)
+        pd.testing.assert_frame_equal(upgraded.iloc[:10], saved)
+        self.assertEqual(upgraded["세트"].tolist(), list(range(1, 16)))
+        self.assertEqual(upgraded[app.NUMBER_COLUMNS].drop_duplicates().shape[0], 15)
+        pd.testing.assert_frame_equal(app._complete_weekly_batch(upgraded, generated, 4), upgraded)
 
     def test_failed_official_check_leaves_no_outputs(self):
         app = load_app()

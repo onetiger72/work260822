@@ -18,7 +18,7 @@ from lotto_storage import (PREDICTION_COLUMNS, csv_sha256, load_history, load_pr
                            prediction_evaluation, prize_name as _lotto_prize_name,
                            validate_prediction_history, write_csv_atomic)
 
-from lotto_weekly import latest_completed_draw, verify_latest_result, verify_prediction_window
+from lotto_weekly import DEFAULT_GAME_COUNT, latest_completed_draw, verify_latest_result, verify_prediction_window
 from lotto_coverage import SECONDARY_MAIN_HITS, TARGET_MAIN_HITS
 from lotto_selection import describe_batch, generator_source_hashes, select_weekly_portfolio
 
@@ -49,7 +49,7 @@ PREDICTION_FILE = os.path.join(BASE_DIR, "당첨예상번호.csv")
 
 QUERY_ROUND = 0
 
-PREDICTION_SET_COUNT = 10
+PREDICTION_SET_COUNT = DEFAULT_GAME_COUNT
 
 BACKTEST_DRAWS = 120
 
@@ -1579,7 +1579,7 @@ def calculate_prediction_feedback(prediction_df):
     return summary, detail_df[PREDICTION_FEEDBACK_COLUMNS]
 
 def generate_prediction_sets(
-        df, set_count=PREDICTION_SET_COUNT, random_seed=None, target_draw=None,
+        df, set_count=10, random_seed=None, target_draw=None,
         method_performance_df=None, prediction_feedback=None, llm_audit=None
 ):
     """기법별 순차 검증 후 한 세트의 6개 전체 일치를 목표로 조합을 선택합니다.
@@ -1713,6 +1713,31 @@ def _print_new_evaluation_summary(
             f"{sum(prize != '낙첨' for prize in prize_names)}개"
         )
 
+def _complete_weekly_batch(existing, generated, target):
+    """저장된 게임을 우선하고, 종전 10게임 기록에는 마지막 용지만 추가한다."""
+    count = len(generated)
+    if existing["세트"].tolist() != list(range(1, len(existing) + 1)):
+        raise ValueError("저장된 주간 세트 번호가 연속되지 않습니다.")
+    if len(existing) == count:
+        return existing
+    if len(existing) and (len(existing), count) != (10, 15):
+        raise ValueError(f"저장된 {len(existing)}세트를 {count}세트로 확정할 수 없습니다.")
+
+    saved_tickets = {tuple(sorted(row)) for row in existing[NUMBER_COLUMNS].itertuples(index=False, name=None)}
+    # 기존 기록의 번호가 현재 생성기와 달라도 중복 없는 새 게임만 채운다.
+    ordered = pd.concat([generated.iloc[len(existing):], generated.iloc[:len(existing)]])
+    available = [i for i, numbers in zip(ordered.index, ordered[NUMBER_COLUMNS].itertuples(index=False, name=None))
+                 if tuple(sorted(numbers)) not in saved_tickets]
+    additions = ordered.loc[available[:count - len(existing)], NUMBER_COLUMNS + ["종합점수"]].copy()
+    additions["세트"] = range(len(existing) + 1, count + 1)
+    additions["예측회차"] = target
+    additions["종합점수"] = additions["종합점수"].round(6)
+    additions["평가상태"] = "대기"
+    new_rows = additions.reindex(columns=existing.columns)
+    current = pd.concat([existing, new_rows], ignore_index=True) if len(existing) else new_rows
+    return validate_prediction_history(current)
+
+
 def save_prediction_sets(df, filename=PREDICTION_FILE, manual_review=None, *,
                          interactive=False, now=None, history_path=None):
     """같은 장수의 후보 묶음을 비교하고 최종 검토를 통과한 예측을 저장한다."""
@@ -1733,19 +1758,11 @@ def save_prediction_sets(df, filename=PREDICTION_FILE, manual_review=None, *,
     evaluated, new_evaluations = evaluate_prediction_history(predictions, df)
     existing = evaluated[evaluated["예측회차"] == target].copy()
     generated, evidence = select_weekly_portfolio(df, generate_prediction_sets, PREDICTION_SET_COUNT)
-    if existing.empty:
-        current = generated[["세트"] + NUMBER_COLUMNS + ["종합점수"]].copy()
-        current["예측회차"] = target
-        current["종합점수"] = current["종합점수"].round(6)
-        current["평가상태"] = "대기"
-        current = validate_prediction_history(current.reindex(columns=evaluated.columns))
-    else:
-        current = existing
-        saved_tickets = current[NUMBER_COLUMNS].to_numpy().tolist()
-        if saved_tickets != evidence["compared"][evidence["selected"]]["tickets"]:
-            evidence["preferred_generator"] = evidence["selected"]
-            evidence["selected"] = "already_saved"
-            evidence["compared"]["already_saved"] = describe_batch(current, PREDICTION_SET_COUNT)
+    current = _complete_weekly_batch(existing, generated, target)
+    if current[NUMBER_COLUMNS].to_numpy().tolist() != evidence["compared"][evidence["selected"]]["tickets"]:
+        evidence["preferred_generator"] = evidence["selected"]
+        evidence["selected"] = "already_saved" if len(existing) == len(current) else "saved_with_supplement"
+        evidence["compared"][evidence["selected"]] = describe_batch(current, PREDICTION_SET_COUNT)
 
     def review(proposal):
         return final_review(review_history, current, predictions, get_lotto_draw,
@@ -1768,7 +1785,8 @@ def save_prediction_sets(df, filename=PREDICTION_FILE, manual_review=None, *,
         print("검토 대기 중입니다. 후보는 예상번호 CSV에 저장하지 않았습니다.")
         return current
 
-    combined = pd.concat([evaluated, current], ignore_index=True) if existing.empty else evaluated
+    additions = current.iloc[len(existing):]
+    combined = pd.concat([evaluated, additions], ignore_index=True) if len(additions) else evaluated
     combined = validate_prediction_history(combined)
     def verify_before_replace():
         if history_path is not None and csv_sha256(history_path) != review_history.attrs["source_sha256"]:

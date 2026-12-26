@@ -45,11 +45,15 @@ def main():
         candidate.update({column: int(row[column]) for column in ["세트"] + app.NUMBER_COLUMNS})
         candidate.update({"예측회차": args.target, "종합점수": float(row["종합점수"])})
         rows.append(candidate)
+    uniform_score = "expected main hits per ticket under uniform 6/45"
+    selected = evidence["selected"]
     model_file, version, score_semantics = {
         "screened": ("lotto_portfolio.py", evidence["screened_version"], "model-estimated main hits per ticket"),
         "cluster": ("lotto.py", "cluster", "cluster heuristic score"),
-        "shared_pairs": ("lotto_selection.py", "shared_pairs_uniform", "expected main hits per ticket under uniform 6/45"),
-    }[evidence["selected"]]
+        "shared_pairs": ("lotto_selection.py", "shared_pairs_uniform", uniform_score),
+        "supplemented_triangle": ("lotto_selection.py", "supplemented_triangle", uniform_score),
+        "supplemented_path": ("lotto_selection.py", "supplemented_path", uniform_score),
+    }[selected]
     prepared = {"target_draw": args.target, "version": version,
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "original_csv_sha256": hashlib.sha256(original_bytes).hexdigest(),

@@ -46,12 +46,24 @@ class CoverageTests(unittest.TestCase):
                         favorable += comb(5, c) * comb(2, u) * comb(38, 6 - c - u)
             self.assertEqual(result["hit_counts"][str(k)], favorable)
 
+    def test_fifteen_tickets_include_the_entire_third_slip(self):
+        # The best game matches the shared numbers plus at most one of the 15 alternatives.
+        result = coverage([[1, 2, 3, 4, 5, n] for n in range(6, 21)])
+        self.assertEqual(result["set_count"], 15)
+        for k in range(3, 7):
+            favorable = sum(
+                comb(5, shared) * comb(15, alternatives) * comb(25, 6 - shared - alternatives)
+                for shared in range(6) for alternatives in range(7 - shared)
+                if shared + (alternatives > 0) >= k
+            )
+            self.assertEqual(result["hit_counts"][str(k)], favorable)
+
     def test_invalid_tickets(self):
         ticket = [1, 2, 3, 4, 5, 6]
         cases = [[], [ticket, ticket[::-1]], [ticket[:-1]], [[1, 2, 3, 4, 5, 5]],
                  [[0, 2, 3, 4, 5, 6]], [[1, 2, 3, 4, 5, 46]], [[1, 2, 3, 4, 5, 5.5]],
                  [[True, 2, 3, 4, 5, 6]], ["123456"],
-                 [[1, 2, 3, 4, 5, n] for n in range(6, 17)]]
+                 [[1, 2, 3, 4, 5, n] for n in range(6, 22)]]
         for batch in cases:
             with self.subTest(batch=batch), self.assertRaises(ValueError):
                 coverage(batch)

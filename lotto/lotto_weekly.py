@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from numbers import Integral
 
 KOREA = timezone(timedelta(hours=9))
+DEFAULT_GAME_COUNT = 15
 FIRST_RESULT_CHECK = datetime(2002, 12, 7, 21, tzinfo=KOREA)
 
 
